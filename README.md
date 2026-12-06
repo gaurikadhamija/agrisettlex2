@@ -1,11 +1,9 @@
-<div align="center">
+# AgriSettleX
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+AgriSettleX frontend with a Node.js/Express API backed by the supplied MariaDB database.
 
-  <h1>Built with AI Studio</h2>
+**Backend setup:** see [`server/README-DATABASE.md`](server/README-DATABASE.md).
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+**Quick start:** import `server/sql/agrisettlex_db.sql` into MariaDB database `agrisettlex_db`, configure `server/.env`, run `npm install`, `npm run db:check`, optionally `npm run db:seed`, then `npm run dev` from `server/`.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+**Blockchain setup:** see [`server/README-BLOCKCHAIN.md`](server/README-BLOCKCHAIN.md) for Polygon Amoy contract deployment, backend operator configuration, database migration and API usage. Blockchain writes are disabled until a contract and operator wallet are configured.
