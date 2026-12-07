@@ -81,6 +81,7 @@
       request(`/disputes/${encodeURIComponent(id)}/resolve`, { method: 'POST', body: json({ resolution }) }),
     blockchainStatus: () => request('/blockchain/status'),
     blockchainEvents: () => request('/blockchain/events'),
+    blockchainReceipt: (txHash) => request(`/blockchain/receipt/${encodeURIComponent(txHash)}`),
     anchorDocument: (data) => request('/blockchain/anchor', { method: 'POST', body: json(data) }),
     recordBlockchainEvent: (data) => request('/blockchain/events', { method: 'POST', body: json(data) }),
     verifyBlockchainDocument: (hash) => request(`/blockchain/verify/${encodeURIComponent(hash)}`),

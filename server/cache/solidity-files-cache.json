@@ -2,7 +2,7 @@
   "_format": "hh-sol-cache-2",
   "files": {
     "/app/applet/server/contracts/AgriSettleXRegistry.sol": {
-      "lastModificationDate": 1796570156016,
+      "lastModificationDate": 1796624564525,
       "contentHash": "31b1dcf0130dbcd93c6ea5d7ef9fe861",
       "sourceName": "contracts/AgriSettleXRegistry.sol",
       "solcConfig": {

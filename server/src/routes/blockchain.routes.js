@@ -41,7 +41,7 @@ router.get(
                 a.block_number,
                 a.contract_address,
                 a.chain_id,
-                'Polygon Amoy' AS network_name,
+                CASE WHEN a.chain_id = 31337 THEN 'Hardhat Local EVM (31337)' ELSE 'Polygon Amoy' END AS network_name,
                 a.status,
                 a.created_at
            FROM blockchain_anchors a
@@ -60,7 +60,7 @@ router.get(
                 w.block_number,
                 NULL AS contract_address,
                 w.chain_id,
-                'Polygon Amoy' AS network_name,
+                CASE WHEN w.chain_id = 31337 THEN 'Hardhat Local EVM (31337)' ELSE 'Polygon Amoy' END AS network_name,
                 w.status,
                 w.created_at
            FROM blockchain_workflow_events w
@@ -93,9 +93,17 @@ router.get(
 
     const items = rows.map((row) => ({
       ...row,
-      explorer_url: blockchain.explorerTxUrl(row.transaction_hash),
+      explorer_url: blockchain.explorerTxUrl(row.transaction_hash, row.chain_id),
     }));
     res.json({ items });
+  })
+);
+
+router.get(
+  '/receipt/:txHash',
+  asyncHandler(async (req, res) => {
+    const receipt = await blockchain.getTransactionReceipt(req.params.txHash);
+    res.json({ receipt });
   })
 );
 
@@ -110,7 +118,11 @@ router.post(
       documentHash,
       actorUserId: req.user.sub,
     });
-    res.status(201).json({ anchor, chain: 'Polygon Amoy' });
+    res.status(201).json({
+      anchor,
+      chain: blockchain.getNetworkLabel(),
+      isLocalDemo: blockchain.isLocalDemo(),
+    });
   })
 );
 
@@ -126,7 +138,11 @@ router.post(
       actorUserId: req.user.sub,
       details,
     });
-    res.status(201).json({ event, chain: 'Polygon Amoy' });
+    res.status(201).json({
+      event,
+      chain: blockchain.getNetworkLabel(),
+      isLocalDemo: blockchain.isLocalDemo(),
+    });
   })
 );
 
@@ -143,13 +159,20 @@ router.get(
     );
     const verifiedOnChain = await blockchain.verifyDocument(hash);
     const anchor = rows[0] || null;
+    const historicalReceiptAvailable = anchor?.transaction_hash
+      ? await blockchain.hasTransactionReceipt(anchor.transaction_hash)
+      : false;
     res.json({
       hash,
       recordedInDatabase: Boolean(anchor),
       verifiedOnChain,
+      historicalReceiptAvailable,
+      currentContractAddress: ledger.contractAddress() || null,
+      isLocalDemo: blockchain.isLocalDemo(),
+      network: blockchain.getNetworkLabel(),
       status: verifiedOnChain ? 'verified' : 'not_found',
       anchor,
-      explorerUrl: anchor?.transaction_hash ? blockchain.explorerTxUrl(anchor.transaction_hash) : null,
+      explorerUrl: anchor?.transaction_hash ? blockchain.explorerTxUrl(anchor.transaction_hash, anchor.chain_id) : null,
     });
   })
 );
@@ -167,13 +190,20 @@ router.get(
     );
     const verifiedOnChain = await blockchain.verifyWorkflowEvent(hash);
     const event = rows[0] || null;
+    const historicalReceiptAvailable = event?.transaction_hash
+      ? await blockchain.hasTransactionReceipt(event.transaction_hash)
+      : false;
     res.json({
       hash,
       recordedInDatabase: Boolean(event),
       verifiedOnChain,
+      historicalReceiptAvailable,
+      currentContractAddress: ledger.contractAddress() || null,
+      isLocalDemo: blockchain.isLocalDemo(),
+      network: blockchain.getNetworkLabel(),
       status: verifiedOnChain ? 'verified' : 'not_found',
       event,
-      explorerUrl: event?.transaction_hash ? blockchain.explorerTxUrl(event.transaction_hash) : null,
+      explorerUrl: event?.transaction_hash ? blockchain.explorerTxUrl(event.transaction_hash, event.chain_id) : null,
     });
   })
 );

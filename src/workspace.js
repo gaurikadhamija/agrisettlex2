@@ -72,14 +72,39 @@
     return `<button type="button" class="ws-copy-btn" data-copy-text="${escapeHtml(value)}" title="Copy full value">${escapeHtml(label)}</button>`;
   }
 
-  function explorerTxLink(txHash, explorerBase = 'https://amoy.polygonscan.com') {
+  function isLocalChainMode(chainIdOverride = null) {
+    if (Number(chainIdOverride) === 31337) return true;
+    if (state.blockchainStatus && typeof state.blockchainStatus.isLocalDemo === 'boolean') {
+      return state.blockchainStatus.isLocalDemo;
+    }
+    return true;
+  }
+
+  function shortChainLabel() {
+    return isLocalChainMode() ? 'LOCAL BLOCKCHAIN DEMO' : 'Polygon Amoy';
+  }
+
+  function activeChainLabel() {
+    const cid = state.blockchainStatus?.chainId || (isLocalChainMode() ? 31337 : 80002);
+    return isLocalChainMode()
+      ? `LOCAL BLOCKCHAIN DEMO · Hardhat Local EVM (Chain ID ${cid})`
+      : `Polygon Amoy Testnet · Chain ID ${cid}`;
+  }
+
+  function explorerTxLink(txHash, explorerBase = null, chainIdOverride = null) {
     if (!txHash || !/^0x[0-9a-fA-F]{64}$/.test(String(txHash).trim())) return '';
+    if (isLocalChainMode(chainIdOverride) || !explorerBase) {
+      return `<button type="button" class="ws-copy-btn" data-view-receipt="${escapeHtml(txHash)}" title="Inspect live EVM transaction receipt">Receipt</button>`;
+    }
     const url = `${explorerBase.replace(/\/$/, '')}/tx/${encodeURIComponent(txHash)}`;
     return `<a class="ws-explorer-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">PolygonScan &nearr;</a>`;
   }
 
-  function explorerAddressLink(address, explorerBase = 'https://amoy.polygonscan.com') {
+  function explorerAddressLink(address, explorerBase = null) {
     if (!address || !/^0x[0-9a-fA-F]{40}$/.test(String(address).trim())) return '';
+    if (isLocalChainMode() || !explorerBase) {
+      return `<span class="ws-mono-chip">Local Hardhat EVM</span>`;
+    }
     const url = `${explorerBase.replace(/\/$/, '')}/address/${encodeURIComponent(address)}`;
     return `<a class="ws-explorer-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">Contract &nearr;</a>`;
   }
@@ -552,7 +577,7 @@
           <div class="ws-card-header">
             <div>
               <h3 class="ws-card-title">Invoice Wallet</h3>
-              <p class="ws-card-subtitle">Upload private invoices, generate SHA-256 fingerprints, and anchor on Polygon Amoy</p>
+              <p class="ws-card-subtitle">Upload private invoices, generate SHA-256 fingerprints, and anchor on ${escapeHtml(activeChainLabel())}</p>
             </div>
             <div class="ws-row-actions">
               <button type="button" class="btn btn-sage btn-sm" id="ws-open-upload-invoice">+ Upload &amp; Anchor Invoice</button>
@@ -870,7 +895,7 @@
           <div class="ws-card-header">
             <div>
               <h3 class="ws-card-title">Duplicate Invoice Shield (${dupCount} Alert${dupCount === 1 ? '' : 's'})</h3>
-              <p class="ws-card-subtitle">Screen invoice identifiers or SHA-256 hashes against the registry and Polygon Amoy contract</p>
+              <p class="ws-card-subtitle">Screen invoice identifiers or SHA-256 hashes against Cloud SQL and ${escapeHtml(activeChainLabel())}</p>
             </div>
             <div class="ws-inline-check">
               <input type="text" id="ws-dup-check-input" class="form-input ws-input-sm" placeholder="Invoice ID (e.g. INV-AGX-001) or 0x... hash" />
@@ -1328,7 +1353,7 @@
           <div>
             <p class="ws-kicker">Network Operations · Isolated Console</p>
             <h2 class="ws-heading">Administrator Workspace</h2>
-            <p class="ws-subtext">Monitor onboarded participants, trade verification hashes, open disputes, and Polygon Amoy activity</p>
+            <p class="ws-subtext">Monitor onboarded participants, Cloud SQL trade records, open disputes, and ${escapeHtml(shortChainLabel())} activity</p>
           </div>
         </div>
 
@@ -1452,12 +1477,12 @@
         <section class="glass-panel ws-section-card">
           <div class="ws-card-header">
             <div>
-              <h3 class="ws-card-title">Live Blockchain Audit Feed (Polygon Amoy)</h3>
+              <h3 class="ws-card-title">Live Blockchain Audit Feed (${escapeHtml(shortChainLabel())})</h3>
               <p class="ws-card-subtitle">
                 ${
                   state.blockchainStatus
-                    ? escapeHtml(state.blockchainStatus.statusMessage || 'Connected to backend blockchain service')
-                    : 'Sign in with a demo backend role to view live Polygon Amoy contract status and confirmed ledger records'
+                    ? escapeHtml(state.blockchainStatus.statusMessage || activeChainLabel())
+                    : `Sign in with a demo backend role to inspect ${escapeHtml(activeChainLabel())} contract status, transaction hashes, and Cloud SQL audit records`
                 }
               </p>
             </div>
@@ -1490,7 +1515,7 @@
                           <td>
                             <div class="ws-hash-cell">
                               <span class="ws-mono-chip">${escapeHtml(shortHash(ev.transaction_hash))}</span>
-                              ${explorerTxLink(ev.transaction_hash, state.blockchainStatus?.explorer)}
+                              ${explorerTxLink(ev.transaction_hash, state.blockchainStatus?.explorer, ev.chain_id)}
                             </div>
                           </td>
                           <td class="tabular-nums">${ev.block_number ?? '—'}</td>
@@ -1511,6 +1536,7 @@
       const api = window.AgriSettleXAPI;
       const hasToken = Boolean(api && api.getToken());
       const bs = state.blockchainStatus;
+      const localMode = isLocalChainMode();
       const metrics = bs?.metrics || {
         totalAnchoredDocuments: state.blockchainEvents.filter((e) => e.record_type === 'anchor' && String(e.status).toLowerCase() === 'confirmed').length,
         confirmedCount: state.blockchainEvents.filter((e) => String(e.status).toLowerCase() === 'confirmed').length,
@@ -1518,7 +1544,7 @@
         failedCount: state.blockchainEvents.filter((e) => String(e.status).toLowerCase() === 'failed').length,
         unanchoredDocumentsCount: state.invoices.filter((i) => !i.txHash).length,
       };
-      const explorerBase = bs?.explorer || 'https://amoy.polygonscan.com';
+      const explorerBase = localMode ? null : bs?.explorer || null;
       const filteredEvents = state.blockchainEvents.filter((ev) => {
         const st = String(ev.status || '').toLowerCase();
         const filterOk = blockchainFilter === 'All' || st === blockchainFilter.toLowerCase();
@@ -1530,19 +1556,28 @@
 
       const bannerTone = bs && bs.rpcConnected && bs.contractDeployed && bs.operatorAuthorized ? 'ws-chain-banner--ok' : 'ws-chain-banner--warn';
       const bannerTitle = !hasToken
-        ? 'Live backend session required for Polygon Amoy operations'
+        ? `Sign in to view ${shortChainLabel()} status`
         : bs?.rpcConnected && bs?.contractDeployed && bs?.operatorAuthorized
-          ? 'Polygon Amoy Registry Connected & Authorized'
-          : 'Polygon Amoy Configuration / RPC Attention Required';
+          ? localMode
+            ? 'LOCAL BLOCKCHAIN DEMO · Hardhat EVM Active & Operator Authorized'
+            : 'Polygon Amoy Registry Connected & Authorized'
+          : `${shortChainLabel()} Configuration / RPC Attention Required`;
 
       return `
         <div class="ws-welcome-banner glass-panel">
           <div>
-            <p class="ws-kicker">Polygon Amoy Testnet · Chain ID ${escapeHtml(bs?.chainId || 80002)}</p>
+            <p class="ws-kicker">${escapeHtml(activeChainLabel())}</p>
             <h2 class="ws-heading">Blockchain Anchoring, Verification &amp; Audit Trail</h2>
-            <p class="ws-subtext">SHA-256 fingerprints and workflow attestations verified on AgriSettleXRegistry · Original files stay private</p>
+            <p class="ws-subtext">
+              ${
+                localMode
+                  ? 'Application records persist in Cloud SQL (PostgreSQL) · Simulated smart contract runs on local Hardhat EVM (no Polygon or mainnet transactions)'
+                  : 'SHA-256 fingerprints and workflow attestations verified on AgriSettleXRegistry · Original files stay private'
+              }
+            </p>
           </div>
           <div class="ws-quick-actions">
+            ${localMode ? statusBadge('LOCAL BLOCKCHAIN DEMO') : ''}
             <button type="button" class="btn btn-glass btn-sm" id="ws-refresh-blockchain">Refresh Network Status</button>
             <button type="button" class="btn btn-sage btn-sm" id="ws-open-record-event" ${hasToken ? '' : 'disabled'}>+ Record Workflow Event</button>
           </div>
@@ -1551,30 +1586,43 @@
         <div class="ws-chain-banner ${bannerTone}">
           <div class="ws-alert-head">
             <strong>${escapeHtml(bannerTitle)}</strong>
-            ${statusBadge(bs?.rpcConnected ? (bs?.contractDeployed ? 'Connected' : 'Contract Missing') : hasToken ? 'Not Connected' : 'Sign In Required')}
+            <div class="ws-row-actions">
+              ${localMode ? statusBadge('LOCAL BLOCKCHAIN DEMO') : ''}
+              ${statusBadge(bs?.rpcConnected ? (bs?.contractDeployed ? 'Connected' : 'Contract Missing') : hasToken ? 'Not Connected' : 'Sign In Required')}
+            </div>
           </div>
           <p class="ws-card-subtitle">
             ${escapeHtml(
               !hasToken
-                ? 'Sign in with a stakeholder button on the login modal to authenticate with JWT and query live blockchain status, anchor documents, and verify hashes.'
-                : bs?.connectionError || bs?.statusMessage || 'Checking Polygon Amoy RPC and smart contract state...'
+                ? 'Sign in with a stakeholder button on the login modal to authenticate with JWT, inspect live local Hardhat contract status, anchor documents, and verify hashes.'
+                : bs?.connectionError || bs?.statusMessage || 'Checking local Hardhat EVM and smart contract state...'
             )}
           </p>
           ${
+            bs?.persistenceSummary
+              ? `<p class="ws-card-subtitle"><strong>Data Separation:</strong> ${escapeHtml(bs.persistenceSummary)}</p>`
+              : ''
+          }
+          ${
             bs
               ? `<div class="ws-hash-cell">
-                  <span class="ws-mono-chip">Network: ${escapeHtml(bs.network || 'Polygon Amoy')} (${escapeHtml(bs.chainId || 80002)})</span>
+                  <span class="ws-mono-chip">Network: ${escapeHtml(bs.network || (localMode ? 'Hardhat Local EVM' : 'Polygon Amoy'))} (${escapeHtml(bs.chainId || (localMode ? 31337 : 80002))})</span>
                   <span class="ws-mono-chip">Latest Block: ${bs.latestBlock ?? 'Unavailable'}</span>
                   <span class="ws-mono-chip">On-Chain Records: ${bs.onChainRecordCount ?? 'Unavailable'}</span>
                   ${
                     bs.contractAddress
-                      ? `<span class="ws-mono-chip">Contract: ${escapeHtml(bs.contractAddress)}</span>${copyBtnHtml(bs.contractAddress)}${explorerAddressLink(bs.contractAddress, explorerBase)}`
+                      ? `<span class="ws-mono-chip">Local Contract: ${escapeHtml(bs.contractAddress)}</span>${copyBtnHtml(bs.contractAddress)}${explorerAddressLink(bs.contractAddress, explorerBase)}`
                       : '<span class="ws-mono-chip">Contract: Not Configured</span>'
                   }
                   ${
                     bs.operatorAddress
-                      ? `<span class="ws-mono-chip">Operator: ${escapeHtml(shortHash(bs.operatorAddress, 8, 6))} (${bs.operatorAuthorized ? 'Authorized' : 'Unauthorized'})</span>`
+                      ? `<span class="ws-mono-chip">Dummy Operator: ${escapeHtml(shortHash(bs.operatorAddress, 8, 6))} (${bs.operatorAuthorized ? 'Authorized' : 'Unauthorized'})</span>`
                       : '<span class="ws-mono-chip">Operator Wallet: Not Configured</span>'
+                  }
+                  ${
+                    bs.deployTxHash
+                      ? `<span class="ws-mono-chip">Deploy Tx: ${escapeHtml(shortHash(bs.deployTxHash, 8, 6))}</span>${explorerTxLink(bs.deployTxHash, explorerBase, bs.chainId)}`
+                      : ''
                   }
                 </div>`
               : ''
@@ -1635,11 +1683,14 @@
                       </div>
                       <p class="ws-card-subtitle">${escapeHtml(verifyDocResult.message)}</p>
                       ${
-                        verifyDocResult.anchor
+                        verifyDocResult.anchor || verifyDocResult.layers
                           ? `<div class="ws-hash-cell">
-                              <span class="ws-mono-chip">Entity: ${escapeHtml(verifyDocResult.anchor.entity_type)} · ${escapeHtml(verifyDocResult.anchor.entity_id)}</span>
-                              <span class="ws-mono-chip">Block: ${verifyDocResult.anchor.block_number ?? '—'}</span>
-                              ${explorerTxLink(verifyDocResult.anchor.transaction_hash, explorerBase)}
+                              ${verifyDocResult.layers?.dbLabel ? `<span class="ws-mono-chip">Cloud SQL: ${escapeHtml(verifyDocResult.layers.dbLabel)}</span>` : ''}
+                              ${verifyDocResult.layers?.evmLabel ? `<span class="ws-mono-chip">Local EVM: ${escapeHtml(verifyDocResult.layers.evmLabel)}</span>` : ''}
+                              ${verifyDocResult.layers?.receiptLabel ? `<span class="ws-mono-chip">Historical Receipt: ${escapeHtml(verifyDocResult.layers.receiptLabel)}</span>` : ''}
+                              ${verifyDocResult.anchor ? `<span class="ws-mono-chip">Entity: ${escapeHtml(verifyDocResult.anchor.entity_type)} · ${escapeHtml(verifyDocResult.anchor.entity_id)}</span>` : ''}
+                              ${verifyDocResult.anchor ? `<span class="ws-mono-chip">Block: ${verifyDocResult.anchor.block_number ?? '—'}</span>` : ''}
+                              ${verifyDocResult.anchor ? explorerTxLink(verifyDocResult.anchor.transaction_hash, explorerBase, verifyDocResult.anchor.chain_id) : ''}
                             </div>`
                           : ''
                       }
@@ -1653,7 +1704,7 @@
             <div class="ws-card-header">
               <div>
                 <h3 class="ws-card-title">Workflow Event Verification</h3>
-                <p class="ws-card-subtitle">Query a canonical workflow event hash recorded on Polygon Amoy</p>
+                <p class="ws-card-subtitle">Query a canonical workflow event hash recorded on ${escapeHtml(shortChainLabel())}</p>
               </div>
             </div>
             <form class="ws-verify-form" id="ws-verify-event-form">
@@ -1675,11 +1726,14 @@
                       </div>
                       <p class="ws-card-subtitle">${escapeHtml(verifyEventResult.message)}</p>
                       ${
-                        verifyEventResult.event
+                        verifyEventResult.event || verifyEventResult.layers
                           ? `<div class="ws-hash-cell">
-                              <span class="ws-mono-chip">${escapeHtml(verifyEventResult.event.event_type)} · ${escapeHtml(verifyEventResult.event.entity_id)}</span>
-                              <span class="ws-mono-chip">Block: ${verifyEventResult.event.block_number ?? '—'}</span>
-                              ${explorerTxLink(verifyEventResult.event.transaction_hash, explorerBase)}
+                              ${verifyEventResult.layers?.dbLabel ? `<span class="ws-mono-chip">Cloud SQL: ${escapeHtml(verifyEventResult.layers.dbLabel)}</span>` : ''}
+                              ${verifyEventResult.layers?.evmLabel ? `<span class="ws-mono-chip">Local EVM: ${escapeHtml(verifyEventResult.layers.evmLabel)}</span>` : ''}
+                              ${verifyEventResult.layers?.receiptLabel ? `<span class="ws-mono-chip">Historical Receipt: ${escapeHtml(verifyEventResult.layers.receiptLabel)}</span>` : ''}
+                              ${verifyEventResult.event ? `<span class="ws-mono-chip">${escapeHtml(verifyEventResult.event.event_type)} · ${escapeHtml(verifyEventResult.event.entity_id)}</span>` : ''}
+                              ${verifyEventResult.event ? `<span class="ws-mono-chip">Block: ${verifyEventResult.event.block_number ?? '—'}</span>` : ''}
+                              ${verifyEventResult.event ? explorerTxLink(verifyEventResult.event.transaction_hash, explorerBase, verifyEventResult.event.chain_id) : ''}
                             </div>`
                           : ''
                       }
@@ -1747,12 +1801,12 @@
                           <td>
                             ${
                               ev.transaction_hash
-                                ? `<div class="ws-hash-cell"><span class="ws-mono-chip">${escapeHtml(shortHash(ev.transaction_hash, 8, 6))}</span>${copyBtnHtml(ev.transaction_hash)}${explorerTxLink(ev.transaction_hash, explorerBase)}</div>`
+                                ? `<div class="ws-hash-cell"><span class="ws-mono-chip">${escapeHtml(shortHash(ev.transaction_hash, 8, 6))}</span>${copyBtnHtml(ev.transaction_hash)}${explorerTxLink(ev.transaction_hash, explorerBase, ev.chain_id)}</div>`
                                 : '—'
                             }
                           </td>
                           <td class="tabular-nums">${ev.block_number ?? '—'}</td>
-                          <td>${escapeHtml(ev.network_name || 'Polygon Amoy')}</td>
+                          <td>${escapeHtml(ev.network_name || (localMode ? 'Hardhat Local EVM (31337)' : 'Polygon Amoy'))}</td>
                           <td>${statusBadge(formatStatusLabel(ev.status))}</td>
                         </tr>
                       `
@@ -1821,7 +1875,7 @@
       if (!invoices.length) {
         return '<p class="ws-empty-note">No invoices match the selected filter.</p>';
       }
-      const explorerBase = state.blockchainStatus?.explorer || 'https://amoy.polygonscan.com';
+      const explorerBase = isLocalChainMode() ? null : state.blockchainStatus?.explorer || null;
       const canAnchor = currentUser && (currentUser.role === 'farmer' || currentUser.role === 'admin');
       return `
         <div class="ws-table-wrap">
@@ -1859,7 +1913,7 @@
                   <td>
                     <div class="ws-hash-cell">
                       ${statusBadge(chainState)}
-                      ${inv.txHash ? explorerTxLink(inv.txHash, explorerBase) : ''}
+                      ${inv.txHash ? explorerTxLink(inv.txHash, explorerBase, inv.chainId) : ''}
                     </div>
                   </td>
                   <td>
@@ -2204,9 +2258,9 @@
         html = `
           <div class="ws-welcome-banner glass-panel">
             <div>
-              <p class="ws-kicker">Digital Trade Billing &amp; On-Chain Anchoring</p>
+              <p class="ws-kicker">Digital Trade Billing &amp; On-Chain Anchoring · ${escapeHtml(activeChainLabel())}</p>
               <h2 class="ws-heading">Invoices</h2>
-              <p class="ws-subtext">Upload private invoice files, anchor SHA-256 hashes on Polygon Amoy, and verify buyer acceptance</p>
+              <p class="ws-subtext">Upload private invoice files, anchor SHA-256 hashes on ${escapeHtml(activeChainLabel())}, and verify buyer acceptance</p>
             </div>
             ${
               canUpload
@@ -2305,13 +2359,85 @@
           try {
             await refreshBlockchainData();
             renderMain();
-            showToast('Polygon Amoy status and audit ledger refreshed.');
+            showToast(`${shortChainLabel()} status and audit ledger refreshed.`);
           } catch (err) {
             showToast(err.message || 'Unable to refresh blockchain status.');
             renderMain();
           }
         });
       }
+
+      root.querySelectorAll('[data-view-receipt]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const txHash = btn.getAttribute('data-view-receipt');
+          const api = window.AgriSettleXAPI;
+          if (!txHash || !api || !api.getToken()) {
+            showToast('Sign in to inspect live EVM transaction receipts.');
+            return;
+          }
+          const prevLabel = btn.textContent;
+          btn.disabled = true;
+          btn.textContent = '...';
+          try {
+            const { receipt } = await api.blockchainReceipt(txHash);
+            openWsModal(
+              receipt.isLocalDemo ? 'LOCAL BLOCKCHAIN DEMO · EVM Receipt' : 'EVM Transaction Receipt',
+              shortHash(receipt.transactionHash, 12, 10),
+              `
+                <div class="ws-profile-rows">
+                  <div><span>Network</span><strong>${escapeHtml(receipt.network)} (Chain ID ${escapeHtml(receipt.chainId)})</strong></div>
+                  <div><span>Mode</span>${statusBadge(receipt.isLocalDemo ? 'LOCAL BLOCKCHAIN DEMO' : 'Testnet')}</div>
+                  <div><span>Status</span>${statusBadge(receipt.statusLabel || 'Confirmed')}</div>
+                  <div><span>Transaction Hash</span><span class="ws-mono-chip">${escapeHtml(receipt.transactionHash)}</span></div>
+                  <div><span>Block Number</span><strong class="tabular-nums">${escapeHtml(receipt.blockNumber)}</strong></div>
+                  <div><span>Block Hash</span><span class="ws-mono-chip">${escapeHtml(receipt.blockHash || '—')}</span></div>
+                  <div><span>From (Signer)</span><span class="ws-mono-chip">${escapeHtml(receipt.from || '—')}</span></div>
+                  <div><span>To (Contract)</span><span class="ws-mono-chip">${escapeHtml(receipt.to || receipt.contractAddress || '—')}</span></div>
+                  <div><span>Gas Used</span><strong class="tabular-nums">${escapeHtml(receipt.gasUsed || '—')}</strong></div>
+                  <div><span>EVM Logs Emitted</span><strong class="tabular-nums">${escapeHtml(receipt.logsCount ?? 0)}</strong></div>
+                </div>
+                <div class="modal-footer">
+                  <button type="button" class="btn btn-sage" id="ws-modal-ok">Close</button>
+                </div>
+              `,
+              (body) => {
+                body.querySelector('#ws-modal-ok').addEventListener('click', closeWsModal);
+              }
+            );
+          } catch (err) {
+            const msg = String(err.message || 'Unable to retrieve transaction receipt.');
+            if (isLocalChainMode() && /not found in the active local hardhat evm session/i.test(msg)) {
+              openWsModal(
+                'LOCAL BLOCKCHAIN DEMO · Historical Receipt Unavailable',
+                shortHash(txHash, 12, 10),
+                `
+                  <div class="ws-chain-banner ws-chain-banner--warn">
+                    <strong>Historical EVM Receipt Unavailable After Restart</strong>
+                    <p class="ws-card-subtitle">${escapeHtml(msg)}</p>
+                  </div>
+                  <div class="ws-profile-rows">
+                    <div><span>Persistent Cloud SQL</span>${statusBadge('Confirmed')} (Tx hash stored in ledger)</div>
+                    <div><span>Current Local EVM</span><span>Use <strong>Verify On-Chain</strong> to verify current smart contract state</span></div>
+                    <div><span>Historical EVM Receipt</span>${statusBadge('Not Found')} (Pre-restart Hardhat EVM memory reset)</div>
+                    <div><span>Transaction Hash</span><span class="ws-mono-chip">${escapeHtml(txHash)}</span></div>
+                  </div>
+                  <div class="modal-footer">
+                    <button type="button" class="btn btn-sage" id="ws-modal-ok">Close</button>
+                  </div>
+                `,
+                (body) => {
+                  body.querySelector('#ws-modal-ok').addEventListener('click', closeWsModal);
+                }
+              );
+            } else {
+              showToast(msg);
+            }
+          } finally {
+            btn.disabled = false;
+            btn.textContent = prevLabel;
+          }
+        });
+      });
 
       const verifyFileInput = document.getElementById('ws-verify-file');
       if (verifyFileInput) {
@@ -2346,19 +2472,29 @@
           const btn = verifyDocForm.querySelector('button[type="submit"]');
           if (btn) {
             btn.disabled = true;
-            btn.textContent = 'Querying Polygon Amoy...';
+            btn.textContent = `Querying ${shortChainLabel()}...`;
           }
           try {
             const res = await api.verifyBlockchainDocument(hash);
+            const layers = {
+              dbLabel: res.recordedInDatabase ? 'Recorded' : 'None',
+              evmLabel: res.verifiedOnChain ? 'Verified' : 'Not Found',
+              receiptLabel: res.historicalReceiptAvailable
+                ? 'Available'
+                : res.recordedInDatabase
+                  ? 'Unavailable (pre-restart session)'
+                  : 'None',
+            };
             if (res.verifiedOnChain) {
               verifyDocResult = {
                 hash,
                 verifiedOnChain: true,
                 error: false,
-                headline: 'Verified On-Chain (Polygon Amoy)',
+                headline: `Verified On-Chain (${shortChainLabel()})`,
                 badge: 'Verified',
-                message: 'Document SHA-256 fingerprint exists in AgriSettleXRegistry on Polygon Amoy.',
+                message: `Document SHA-256 fingerprint exists in AgriSettleXRegistry on ${shortChainLabel()}.`,
                 anchor: res.anchor,
+                layers,
               };
             } else {
               verifyDocResult = {
@@ -2368,9 +2504,10 @@
                 headline: 'Not Found On-Chain',
                 badge: 'Not Found',
                 message: res.recordedInDatabase
-                  ? 'Warning: A metadata row exists in the local database, but this fingerprint was NOT found on-chain.'
+                  ? 'Warning: A metadata row exists in Cloud SQL, but this fingerprint was NOT found on the active contract.'
                   : 'This document SHA-256 fingerprint was not found on the smart contract.',
                 anchor: res.anchor,
+                layers,
               };
             }
           } catch (err) {
@@ -2406,19 +2543,29 @@
           const btn = verifyEventForm.querySelector('button[type="submit"]');
           if (btn) {
             btn.disabled = true;
-            btn.textContent = 'Querying Polygon Amoy...';
+              btn.textContent = `Querying ${shortChainLabel()}...`;
           }
           try {
             const res = await api.verifyBlockchainEvent(hash);
+            const layers = {
+              dbLabel: res.recordedInDatabase ? 'Recorded' : 'None',
+              evmLabel: res.verifiedOnChain ? 'Verified' : 'Not Found',
+              receiptLabel: res.historicalReceiptAvailable
+                ? 'Available'
+                : res.recordedInDatabase
+                  ? 'Unavailable (pre-restart session)'
+                  : 'None',
+            };
             verifyEventResult = res.verifiedOnChain
               ? {
                   hash,
                   verifiedOnChain: true,
                   error: false,
-                  headline: 'Workflow Event Verified On-Chain',
+                  headline: `Workflow Event Verified (${shortChainLabel()})`,
                   badge: 'Verified',
                   message: 'Canonical workflow event hash exists on AgriSettleXRegistry.',
                   event: res.event,
+                  layers,
                 }
               : {
                   hash,
@@ -2427,9 +2574,10 @@
                   headline: 'Event Not Found On-Chain',
                   badge: 'Not Found',
                   message: res.recordedInDatabase
-                    ? 'Event exists in local DB log, but was NOT found on the Polygon Amoy smart contract.'
+                    ? `Event exists in Cloud SQL DB log, but was NOT found on the active ${shortChainLabel()} smart contract.`
                     : 'No matching workflow event hash was found on-chain.',
                   event: res.event,
+                  layers,
                 };
           } catch (err) {
             verifyEventResult = {
@@ -2457,15 +2605,25 @@
           try {
             if (kind === 'workflow_event') {
               const res = await api.verifyBlockchainEvent(hash);
+              const layers = {
+                dbLabel: res.recordedInDatabase ? 'Recorded' : 'None',
+                evmLabel: res.verifiedOnChain ? 'Verified' : 'Not Found',
+                receiptLabel: res.historicalReceiptAvailable
+                  ? 'Available'
+                  : res.recordedInDatabase
+                    ? 'Unavailable (pre-restart session)'
+                    : 'None',
+              };
               verifyEventResult = res.verifiedOnChain
                 ? {
                     hash,
                     verifiedOnChain: true,
                     error: false,
-                    headline: 'Workflow Event Verified On-Chain',
+                    headline: `Workflow Event Verified (${shortChainLabel()})`,
                     badge: 'Verified',
                     message: 'Canonical workflow event hash exists on AgriSettleXRegistry.',
                     event: res.event,
+                    layers,
                   }
                 : {
                     hash,
@@ -2474,21 +2632,32 @@
                     headline: 'Event Not Found On-Chain',
                     badge: 'Not Found',
                     message: res.recordedInDatabase
-                      ? 'Event exists in local DB log, but was NOT found on the Polygon Amoy smart contract.'
+                      ? `Event exists in Cloud SQL DB log, but was NOT found on the active ${shortChainLabel()} smart contract.`
                       : 'No matching workflow event hash was found on-chain.',
                     event: res.event,
+                    layers,
                   };
             } else {
               const res = await api.verifyBlockchainDocument(hash);
+              const layers = {
+                dbLabel: res.recordedInDatabase ? 'Recorded' : 'None',
+                evmLabel: res.verifiedOnChain ? 'Verified' : 'Not Found',
+                receiptLabel: res.historicalReceiptAvailable
+                  ? 'Available'
+                  : res.recordedInDatabase
+                    ? 'Unavailable (pre-restart session)'
+                    : 'None',
+              };
               verifyDocResult = res.verifiedOnChain
                 ? {
                     hash,
                     verifiedOnChain: true,
                     error: false,
-                    headline: 'Verified On-Chain (Polygon Amoy)',
+                    headline: `Verified On-Chain (${shortChainLabel()})`,
                     badge: 'Verified',
-                    message: 'Document SHA-256 fingerprint exists in AgriSettleXRegistry on Polygon Amoy.',
+                    message: `Document SHA-256 fingerprint exists in AgriSettleXRegistry on ${shortChainLabel()}.`,
                     anchor: res.anchor,
+                    layers,
                   }
                 : {
                     hash,
@@ -2497,9 +2666,10 @@
                     headline: 'Not Found On-Chain',
                     badge: 'Not Found',
                     message: res.recordedInDatabase
-                      ? 'Warning: A metadata row exists in the local database, but this fingerprint was NOT found on-chain.'
+                      ? 'Warning: A metadata row exists in Cloud SQL, but this fingerprint was NOT found on-chain.'
                       : 'This document SHA-256 fingerprint was not found on the smart contract.',
                     anchor: res.anchor,
+                    layers,
                   };
             }
           } catch (err) {
@@ -2591,7 +2761,7 @@
                   pushNotification('Blockchain Event', `Confirmed ${res.event.eventType} (${shortHash(res.event.transactionHash)}).`);
                   closeWsModal();
                   renderMain();
-                  showToast(`Confirmed on Polygon Amoy: ${shortHash(res.event.transactionHash)}`);
+                  showToast(`Confirmed on ${shortChainLabel()}: ${shortHash(res.event.transactionHash)}`);
                 } catch (err) {
                   await refreshBlockchainData().catch(() => {});
                   feedback.innerHTML = `<div class="ws-chain-banner ws-chain-banner--warn"><strong>Transaction Failed</strong><p class="ws-card-subtitle">${escapeHtml(err.message)}</p></div>`;
@@ -2617,7 +2787,7 @@
             .map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.id)} · ${escapeHtml(a.crop)} (${escapeHtml(a.buyer)})</option>`)
             .join('');
           openWsModal(
-            'Private Invoice Storage + Polygon Amoy',
+            `Private Invoice Storage + ${activeChainLabel()}`,
             'Upload Invoice & Anchor SHA-256',
             `
               <form class="ws-modal-form" id="ws-upload-invoice-form">
@@ -2651,7 +2821,7 @@
                 </div>
                 <label class="checkbox-label">
                   <input type="checkbox" id="inv-up-auto-anchor" checked />
-                  <span>Anchor SHA-256 fingerprint on Polygon Amoy immediately</span>
+                  <span>Anchor SHA-256 fingerprint on ${escapeHtml(shortChainLabel())} immediately</span>
                 </label>
                 <div id="ws-upload-inv-feedback"></div>
                 <div class="modal-footer">
@@ -2702,14 +2872,14 @@
                   const res = await api.uploadInvoice(formData);
                   await hydrateWorkspaceFromDatabase();
                   if (res.anchored && res.anchor?.transactionHash) {
-                    pushNotification('Invoice Anchored', `${res.item.invoice_number} confirmed on Polygon Amoy (${shortHash(res.anchor.transactionHash)}).`);
+                    pushNotification('Invoice Anchored', `${res.item.invoice_number} confirmed on ${shortChainLabel()} (${shortHash(res.anchor.transactionHash)}).`);
                     closeWsModal();
                     showToast(`Invoice uploaded & anchored: ${shortHash(res.anchor.transactionHash)}`);
                   } else {
                     feedback.innerHTML = `
                       <div class="ws-chain-banner ws-chain-banner--warn">
                         <strong>Invoice Stored Privately (${escapeHtml(formatStatusLabel(res.blockchainStatus))})</strong>
-                        <p class="ws-card-subtitle">SHA-256: ${escapeHtml(shortHash(res.documentHash))}. Blockchain anchoring was not confirmed: ${escapeHtml(res.blockchainError || 'Check Polygon Amoy config.')}</p>
+                        <p class="ws-card-subtitle">SHA-256: ${escapeHtml(shortHash(res.documentHash))}. Blockchain anchoring was not confirmed: ${escapeHtml(res.blockchainError || `Check ${shortChainLabel()} config.`)}</p>
                       </div>
                     `;
                     submitBtn.disabled = false;
@@ -2946,7 +3116,7 @@
                     closeWsModal();
                     showToast(
                       res.blockchainEvent?.transactionHash
-                        ? `${newAgrId} created & anchored on Polygon Amoy.`
+                        ? `${newAgrId} created & anchored (${shortChainLabel()}).`
                         : `${newAgrId} saved (${res.blockchainError || 'blockchain not configured'}).`
                     );
                     return;
@@ -3006,7 +3176,7 @@
               renderMain();
               showToast(
                 res.blockchainEvent?.transactionHash
-                  ? `${agr.id} accepted & anchored on Polygon Amoy.`
+                  ? `${agr.id} accepted & anchored (${shortChainLabel()}).`
                   : `${agr.id} saved (${res.blockchainError || 'blockchain not configured'}).`
               );
               return;
@@ -3119,7 +3289,7 @@
               documentHash: inv.hash,
             });
             await hydrateWorkspaceFromDatabase();
-            pushNotification('Invoice Anchored', `${inv.id} confirmed on Polygon Amoy (${shortHash(res.anchor.transactionHash)}).`);
+            pushNotification('Invoice Anchored', `${inv.id} confirmed on ${shortChainLabel()} (${shortHash(res.anchor.transactionHash)}).`);
             showToast(`Anchored ${inv.id}: ${shortHash(res.anchor.transactionHash)}`);
           } catch (err) {
             await hydrateWorkspaceFromDatabase().catch(() => {});
@@ -3207,15 +3377,16 @@
           const id = btn.getAttribute('data-view-invoice');
           const inv = state.invoices.find((i) => i.id === id);
           if (!inv) return;
-          const explorerBase = state.blockchainStatus?.explorer || 'https://amoy.polygonscan.com';
+          const explorerBase = isLocalChainMode(inv.chainId) ? null : state.blockchainStatus?.explorer || null;
           const api = window.AgriSettleXAPI;
           const hasToken = Boolean(api && api.getToken());
           const hasValidHash = Boolean(inv.hash && /^0x[0-9a-fA-F]{64}$/.test(inv.hash));
           openWsModal(
-            'Invoice Record & On-Chain Proof',
+            `Invoice Record & On-Chain Proof (${shortChainLabel()})`,
             inv.id,
             `
               <div class="ws-profile-rows">
+                <div><span>Network</span><strong>${escapeHtml(activeChainLabel())}</strong></div>
                 <div><span>Agreement</span><strong>${escapeHtml(inv.agreementId)}</strong></div>
                 <div><span>Farmer</span><strong>${escapeHtml(inv.farmer)}</strong></div>
                 <div><span>Buyer</span><strong>${escapeHtml(inv.buyer)}</strong></div>
@@ -3224,7 +3395,7 @@
                 <div><span>Invoice Status</span>${statusBadge(inv.status)}</div>
                 <div><span>Blockchain Status</span>${statusBadge(inv.blockchainStatus || 'Not Anchored')}</div>
                 <div><span>SHA-256 Fingerprint</span><span class="ws-mono-chip">${escapeHtml(inv.hash || 'Not computed yet')}</span></div>
-                <div><span>Tx Hash</span><span>${inv.txHash ? `<span class="ws-mono-chip">${escapeHtml(inv.txHash)}</span> ${explorerTxLink(inv.txHash, explorerBase)}` : 'Not anchored yet'}</span></div>
+                <div><span>Tx Hash</span><span>${inv.txHash ? `<span class="ws-mono-chip">${escapeHtml(inv.txHash)}</span> ${explorerTxLink(inv.txHash, explorerBase, inv.chainId)}` : 'Not anchored yet'}</span></div>
                 <div><span>Block Number</span><strong>${inv.blockNumber ?? '—'}</strong></div>
               </div>
               <div id="ws-inv-modal-verify"></div>
@@ -3264,7 +3435,7 @@
                     const res = await api.anchorDocument({ entityType: 'invoice', entityId: inv.id, documentHash: inv.hash });
                     await hydrateWorkspaceFromDatabase();
                     closeWsModal();
-                    showToast(`Confirmed on Polygon Amoy: ${shortHash(res.anchor.transactionHash)}`);
+                    showToast(`Confirmed on ${shortChainLabel()}: ${shortHash(res.anchor.transactionHash)}`);
                   } catch (err) {
                     body.querySelector('#ws-inv-modal-verify').innerHTML =
                       `<div class="ws-chain-banner ws-chain-banner--warn"><strong>Anchoring Failed</strong><p class="ws-card-subtitle">${escapeHtml(err.message)}</p></div>`;
@@ -3281,9 +3452,14 @@
                   const box = body.querySelector('#ws-inv-modal-verify');
                   try {
                     const res = await api.verifyBlockchainDocument(inv.hash);
+                    const receiptNote = res.historicalReceiptAvailable
+                      ? 'Historical EVM receipt available in current session.'
+                      : res.recordedInDatabase
+                        ? 'Historical EVM receipt unavailable (pre-restart session), while Cloud SQL & current Local EVM remain verified.'
+                        : '';
                     box.innerHTML = res.verifiedOnChain
-                      ? `<div class="ws-chain-banner ws-chain-banner--ok"><strong>Verified On Polygon Amoy</strong><p class="ws-card-subtitle">Fingerprint confirmed in AgriSettleXRegistry. ${explorerTxLink(res.anchor?.transaction_hash, explorerBase)}</p></div>`
-                      : `<div class="ws-chain-banner ws-chain-banner--warn"><strong>Not Found On-Chain</strong><p class="ws-card-subtitle">${res.recordedInDatabase ? 'Metadata exists in local DB only; fingerprint is NOT anchored on-chain.' : 'Fingerprint not found in smart contract.'}</p></div>`;
+                      ? `<div class="ws-chain-banner ws-chain-banner--ok"><strong>Verified (${escapeHtml(shortChainLabel())})</strong><p class="ws-card-subtitle">Cloud SQL: ${res.recordedInDatabase ? 'Recorded' : 'None'} · Local EVM: Verified · ${escapeHtml(receiptNote)} ${explorerTxLink(res.anchor?.transaction_hash, explorerBase, res.anchor?.chain_id)}</p></div>`
+                      : `<div class="ws-chain-banner ws-chain-banner--warn"><strong>Not Found On-Chain</strong><p class="ws-card-subtitle">${res.recordedInDatabase ? 'Metadata exists in Cloud SQL DB only; fingerprint is NOT anchored on-chain.' : 'Fingerprint not found in smart contract.'}</p></div>`;
                   } catch (err) {
                     box.innerHTML = `<div class="ws-chain-banner ws-chain-banner--warn"><strong>Verification Error</strong><p class="ws-card-subtitle">${escapeHtml(err.message)}</p></div>`;
                   }
@@ -4074,6 +4250,7 @@
             txHash: row.transaction_hash || null,
             blockNumber: row.block_number || null,
             contractAddress: row.contract_address || null,
+            chainId: row.chain_id || null,
             hasFile: Boolean(row.storage_key),
             originalFileName: row.original_file_name || null,
           };

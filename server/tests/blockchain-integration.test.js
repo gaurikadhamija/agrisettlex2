@@ -485,3 +485,173 @@ test('AgriSettleXRegistry smart contract + Express REST APIs work end-to-end on 
   const unconfiguredJson = await unconfiguredVerify.json();
   assert.match(unconfiguredJson.error, /AGRISETTLEX_CONTRACT_ADDRESS/);
 });
+
+test('pre-deployment validation enforces Polygon Amoy (80002) and wallet consistency without leaking keys', () => {
+  const { validateBlockchainEnv } = require('../scripts/check-blockchain-env');
+  const testDeployerKey = ethers.Wallet.createRandom().privateKey;
+  const testOperatorWallet = ethers.Wallet.createRandom();
+  const wrongAddress = ethers.Wallet.createRandom().address;
+
+  const mainnetFail = validateBlockchainEnv({
+    POLYGON_AMOY_RPC_URL: 'https://polygon-rpc.com',
+    POLYGON_AMOY_CHAIN_ID: '137',
+    DEPLOYER_PRIVATE_KEY: testDeployerKey,
+    BLOCKCHAIN_PRIVATE_KEY: testOperatorWallet.privateKey,
+    BLOCKCHAIN_OPERATOR_ADDRESS: testOperatorWallet.address,
+  });
+  assert.equal(mainnetFail.ready, false);
+  assert.ok(mainnetFail.errors.some((e) => /Mainnet|137/i.test(e)));
+
+  const mismatchFail = validateBlockchainEnv({
+    POLYGON_AMOY_RPC_URL: 'https://rpc-amoy.polygon.technology',
+    POLYGON_AMOY_CHAIN_ID: '80002',
+    DEPLOYER_PRIVATE_KEY: testDeployerKey,
+    BLOCKCHAIN_PRIVATE_KEY: testOperatorWallet.privateKey,
+    BLOCKCHAIN_OPERATOR_ADDRESS: wrongAddress,
+  });
+  assert.equal(mismatchFail.ready, false);
+  assert.ok(mismatchFail.errors.some((e) => /Wallet mismatch/i.test(e)));
+
+  const amoyReady = validateBlockchainEnv({
+    POLYGON_AMOY_RPC_URL: 'https://rpc-amoy.polygon.technology',
+    POLYGON_AMOY_CHAIN_ID: '80002',
+    DEPLOYER_PRIVATE_KEY: testDeployerKey,
+    BLOCKCHAIN_PRIVATE_KEY: testOperatorWallet.privateKey,
+    BLOCKCHAIN_OPERATOR_ADDRESS: testOperatorWallet.address,
+  });
+  assert.equal(amoyReady.ready, true);
+  assert.equal(amoyReady.variables.BLOCKCHAIN_OPERATOR_ADDRESS.matchesOperatorKey, true);
+  assert.equal(JSON.stringify(amoyReady).includes(testDeployerKey.slice(2)), false);
+  assert.equal(JSON.stringify(amoyReady).includes(testOperatorWallet.privateKey.slice(2)), false);
+});
+
+test('LOCAL BLOCKCHAIN DEMO deploys AgriSettleXRegistry locally, anchors invoice SHA-256, verifies fingerprint, and retrieves live EVM receipt', async (t) => {
+  process.env.DB_MODE = 'memory';
+  process.env.BLOCKCHAIN_CONFIRMATIONS = '1';
+
+  const env = require('../src/config/env');
+  const prevEnv = { ...env };
+  const {
+    ensureLocalBlockchainStarted,
+    stopLocalBlockchain,
+  } = require('../src/services/local-blockchain.service');
+
+  const localState = await ensureLocalBlockchainStarted();
+  assert.equal(localState.started, true);
+  assert.equal(localState.chainId, 31337);
+  assert.match(localState.contractAddress, /^0x[0-9a-fA-F]{40}$/);
+  assert.match(localState.deployTxHash, /^0x[0-9a-fA-F]{64}$/);
+  assert.match(localState.authorizeTxHash, /^0x[0-9a-fA-F]{64}$/);
+
+  const app = require('../src/app');
+  const apiServer = http.createServer(app);
+  await new Promise((resolve) => apiServer.listen(0, '127.0.0.1', resolve));
+  const apiPort = apiServer.address().port;
+  const apiBase = `http://127.0.0.1:${apiPort}/api/v1`;
+  const uploadedSnapshot = new Set(fs.existsSync(env.uploadDir) ? fs.readdirSync(env.uploadDir) : []);
+
+  t.after(async () => {
+    Object.assign(env, prevEnv);
+    if (fs.existsSync(env.uploadDir)) {
+      for (const f of fs.readdirSync(env.uploadDir)) {
+        if (!uploadedSnapshot.has(f)) {
+          fs.unlinkSync(path.join(env.uploadDir, f));
+        }
+      }
+    }
+    await new Promise((resolve) => apiServer.close(resolve));
+    await stopLocalBlockchain();
+  });
+
+  const loginRes = await fetch(`${apiBase}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'farmer@agrisettlex.demo', password: process.env.DEMO_PASSWORD || 'Demo@12345' }),
+  });
+  assert.equal(loginRes.status, 200);
+  const { token } = await loginRes.json();
+
+  // Check status reflects LOCAL BLOCKCHAIN DEMO and never Polygon mainnet/Amoy explorer
+  const statusRes = await fetch(`${apiBase}/blockchain/status`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(statusRes.status, 200);
+  const status = await statusRes.json();
+  assert.equal(status.mode, 'local');
+  assert.equal(status.isLocalDemo, true);
+  assert.equal(status.demoBadge, 'LOCAL BLOCKCHAIN DEMO');
+  assert.equal(status.chainId, 31337);
+  assert.equal(status.explorer, null);
+  assert.equal(status.contractDeployed, true);
+  assert.equal(status.operatorAuthorized, true);
+
+  // Anchor invoice and verify real local EVM transaction + receipt retrieval
+  const form = new FormData();
+  form.append('document', new Blob([Buffer.from(`Local Demo Invoice ${Date.now()}`)], { type: 'application/pdf' }), 'local-demo-inv.pdf');
+  form.append('agreementId', 'AGR-1');
+  form.append('invoiceNumber', 'INV-LOCAL-DEMO-001');
+  form.append('amount', '18250');
+
+  const invRes = await fetch(`${apiBase}/invoices`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  assert.equal(invRes.status, 201);
+  const invData = await invRes.json();
+  assert.equal(invData.anchored, true);
+  assert.equal(invData.anchor.isLocalDemo, true);
+  assert.equal(invData.anchor.chainId, 31337);
+  assert.equal(invData.anchor.explorerUrl, null);
+  assert.match(invData.anchor.transactionHash, /^0x[0-9a-f]{64}$/);
+
+  const verifyRes = await fetch(`${apiBase}/blockchain/verify/${invData.documentHash}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(verifyRes.status, 200);
+  const verifyJson = await verifyRes.json();
+  assert.equal(verifyJson.verifiedOnChain, true);
+  assert.equal(verifyJson.status, 'verified');
+
+  const receiptRes = await fetch(`${apiBase}/blockchain/receipt/${invData.anchor.transactionHash}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(receiptRes.status, 200);
+  const { receipt } = await receiptRes.json();
+  assert.equal(receipt.transactionHash, invData.anchor.transactionHash);
+  assert.equal(receipt.status, 1);
+  assert.equal(receipt.isLocalDemo, true);
+  assert.equal(receipt.chainId, 31337);
+  assert.equal(receipt.network, 'Hardhat Local EVM');
+  assert.ok(Number(receipt.gasUsed) > 0);
+
+  // Verify restart + rehydration distinguishes reconstructed contract state from historical tx receipts
+  const oldTxHash = invData.anchor.transactionHash;
+  await stopLocalBlockchain();
+  const rehydratedState = await ensureLocalBlockchainStarted({
+    db: {
+      pool: true,
+      query: async (sql) => {
+        if (String(sql).includes('FROM blockchain_anchors')) {
+          return { rows: [{ entity_type: 'invoice', entity_id: 'INV-LOCAL-DEMO-001', document_hash: invData.documentHash }] };
+        }
+        return { rows: [] };
+      },
+    },
+  });
+  assert.equal(rehydratedState.rehydratedAnchors, 1);
+
+  const verifyAfterRestart = await fetch(`${apiBase}/blockchain/verify/${invData.documentHash}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(verifyAfterRestart.status, 200);
+  const verifyRestartJson = await verifyAfterRestart.json();
+  assert.equal(verifyRestartJson.verifiedOnChain, true);
+  assert.equal(verifyRestartJson.recordedInDatabase, true);
+  assert.equal(verifyRestartJson.historicalReceiptAvailable, false);
+
+  const oldReceiptAfterRestart = await fetch(`${apiBase}/blockchain/receipt/${oldTxHash}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(oldReceiptAfterRestart.status, 404);
+});

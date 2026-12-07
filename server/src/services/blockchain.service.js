@@ -2,6 +2,7 @@
 const { ethers } = require('ethers');
 const env = require('../config/env');
 const HttpError = require('../utils/http-error');
+const { getLocalBlockchainState } = require('./local-blockchain.service');
 
 const ABI = [
   'function owner() external view returns (address)',
@@ -17,14 +18,30 @@ const ABI = [
 ];
 
 const EXPLORER_BASE = 'https://amoy.polygonscan.com';
-const CONFIRMATIONS = Math.max(1, Number(process.env.BLOCKCHAIN_CONFIRMATIONS || 2));
 
-function explorerTxUrl(txHash) {
-  return txHash ? `${EXPLORER_BASE}/tx/${txHash}` : null;
+function isLocalDemo() {
+  return env.blockchainMode === 'local' || Number(env.polygonChainId) === 31337;
 }
 
-function explorerAddressUrl(address) {
-  return address ? `${EXPLORER_BASE}/address/${address}` : null;
+function getNetworkLabel() {
+  return isLocalDemo() ? 'Hardhat Local EVM' : 'Polygon Amoy';
+}
+
+function getConfirmations() {
+  const defaultConfs = isLocalDemo() ? 1 : 2;
+  return Math.max(1, Number(process.env.BLOCKCHAIN_CONFIRMATIONS || defaultConfs));
+}
+
+function explorerTxUrl(txHash, chainIdOverride = null) {
+  if (!txHash) return null;
+  if (isLocalDemo() || Number(chainIdOverride) === 31337) return null;
+  return `${EXPLORER_BASE}/tx/${txHash}`;
+}
+
+function explorerAddressUrl(address, chainIdOverride = null) {
+  if (!address) return null;
+  if (isLocalDemo() || Number(chainIdOverride) === 31337) return null;
+  return `${EXPLORER_BASE}/address/${address}`;
 }
 
 function getOperatorAddressSafe() {
@@ -41,17 +58,28 @@ function isValidAddress(addr) {
 }
 
 function createProvider() {
+  const chainId = Number(env.polygonChainId);
+  if (chainId === 137) {
+    throw new HttpError(503, 'Polygon Mainnet (chain ID 137) is disabled.');
+  }
+  if (env.blockchainMode === 'local' && chainId !== 31337) {
+    throw new HttpError(
+      503,
+      `LOCAL BLOCKCHAIN DEMO requires Hardhat chain ID 31337 (refusing chain ID ${chainId}).`
+    );
+  }
   if (!env.polygonRpcUrl) {
-    throw new HttpError(503, 'POLYGON_AMOY_RPC_URL is not configured.');
+    throw new HttpError(503, `${getNetworkLabel()} RPC URL is not configured.`);
   }
   try {
-    const network = new ethers.Network('polygon-amoy', env.polygonChainId);
+    const netName = isLocalDemo() ? 'hardhat-local-demo' : 'polygon-amoy';
+    const network = new ethers.Network(netName, chainId);
     return new ethers.JsonRpcProvider(env.polygonRpcUrl, network, {
       staticNetwork: network,
       cacheTimeout: -1,
     });
   } catch {
-    throw new HttpError(503, 'Unable to initialize the Polygon Amoy RPC provider. Check POLYGON_AMOY_RPC_URL.');
+    throw new HttpError(503, `Unable to initialize the ${getNetworkLabel()} RPC provider.`);
   }
 }
 
@@ -67,14 +95,27 @@ function getProvider() {
 
 async function assertContractDeployed(provider) {
   try {
-    const code = await Promise.race([
-      provider.getCode(env.contractAddress),
+    const [rawChainId, code] = await Promise.race([
+      Promise.all([provider.send('eth_chainId', []), provider.getCode(env.contractAddress)]),
       new Promise((_, reject) => setTimeout(() => reject(new Error('RPC_TIMEOUT')), 8000)),
     ]);
+    const rpcChainId = Number(rawChainId);
+    if (rpcChainId === 137 || rpcChainId !== Number(env.polygonChainId)) {
+      throw new HttpError(
+        503,
+        `RPC network mismatch: node reports chain ID ${rpcChainId}, expected ${env.polygonChainId} (${getNetworkLabel()}).`
+      );
+    }
+    if (env.blockchainMode === 'local' && rpcChainId !== 31337) {
+      throw new HttpError(
+        503,
+        `LOCAL BLOCKCHAIN DEMO cannot connect to chain ID ${rpcChainId}. Expected Hardhat local chain ID 31337.`
+      );
+    }
     if (!code || code === '0x') {
       throw new HttpError(
         503,
-        `No contract bytecode found at ${env.contractAddress} on chain ${env.polygonChainId}. Deploy AgriSettleXRegistry first.`
+        `No contract bytecode found at ${env.contractAddress} on ${getNetworkLabel()} (chain ${env.polygonChainId}).`
       );
     }
   } catch (err) {
@@ -92,7 +133,7 @@ function getWriteContract() {
   if (!env.blockchainPrivateKey) {
     throw new HttpError(
       503,
-      'Blockchain writes are not configured. Set BLOCKCHAIN_PRIVATE_KEY for the backend operator wallet.'
+      'Blockchain writes are not configured. Operator signing key is unavailable.'
     );
   }
   const provider = getProvider();
@@ -100,7 +141,7 @@ function getWriteContract() {
   try {
     wallet = new ethers.Wallet(env.blockchainPrivateKey, provider);
   } catch {
-    throw new HttpError(503, 'BLOCKCHAIN_PRIVATE_KEY is invalid. Configure a valid testnet private key.');
+    throw new HttpError(503, 'Operator private key is invalid for the active EVM network.');
   }
   return {
     provider,
@@ -123,14 +164,14 @@ function mapBlockchainError(err) {
   if (lower.includes('not an authorised operator') || lower.includes('not an authorized operator')) {
     return new HttpError(
       403,
-      'Backend operator wallet is not authorized on AgriSettleXRegistry. Run authorize-operator.js.'
+      'Backend operator wallet is not authorized on AgriSettleXRegistry.'
     );
   }
   if (lower.includes('empty document hash') || lower.includes('empty event hash') || lower.includes('missing entity')) {
     return new HttpError(400, msg);
   }
   if (err?.code === 'INSUFFICIENT_FUNDS' || lower.includes('insufficient funds')) {
-    return new HttpError(502, 'Insufficient Polygon Amoy test POL in the backend operator wallet for gas.');
+    return new HttpError(502, `Insufficient test balance in the ${getNetworkLabel()} operator wallet for gas.`);
   }
   if (
     err?.code === 'NETWORK_ERROR' ||
@@ -142,7 +183,7 @@ function mapBlockchainError(err) {
     lower.includes('econnrefused') ||
     lower.includes('enotfound')
   ) {
-    return new HttpError(503, 'Polygon Amoy RPC endpoint is unreachable or timed out. Check POLYGON_AMOY_RPC_URL.');
+    return new HttpError(503, `${getNetworkLabel()} RPC endpoint is unreachable or timed out.`);
   }
   if (err?.code === 'CALL_EXCEPTION') {
     return new HttpError(502, `Smart contract call reverted: ${err.reason || err.shortMessage || 'execution reverted'}`);
@@ -152,7 +193,8 @@ function mapBlockchainError(err) {
 
 async function waitForConfirmation(tx) {
   try {
-    const receipt = await tx.wait(CONFIRMATIONS);
+    const confirmations = getConfirmations();
+    const receipt = await tx.wait(confirmations);
     if (!receipt || receipt.status !== 1) {
       const revertErr = new HttpError(502, 'The blockchain transaction reverted or was not confirmed successfully.');
       revertErr.transactionHash = receipt?.hash || tx.hash || null;
@@ -162,9 +204,16 @@ async function waitForConfirmation(tx) {
     return {
       transactionHash: txHash,
       blockNumber: Number(receipt.blockNumber),
+      blockHash: receipt.blockHash || null,
+      from: receipt.from || null,
+      to: receipt.to || env.contractAddress,
+      gasUsed: receipt.gasUsed ? receipt.gasUsed.toString() : null,
+      receiptStatus: receipt.status,
       contractAddress: env.contractAddress,
       chainId: env.polygonChainId,
-      confirmations: CONFIRMATIONS,
+      network: getNetworkLabel(),
+      isLocalDemo: isLocalDemo(),
+      confirmations,
       explorerUrl: explorerTxUrl(txHash),
     };
   } catch (err) {
@@ -176,17 +225,78 @@ async function waitForConfirmation(tx) {
   }
 }
 
+async function getTransactionReceipt(txHash) {
+  if (!/^0x[a-fA-F0-9]{64}$/.test(String(txHash || '').trim())) {
+    throw new HttpError(400, 'A valid 32-byte transaction hash (0x + 64 hex chars) is required.');
+  }
+  const cleanHash = String(txHash).trim();
+  const provider = getProvider();
+  await assertContractDeployed(provider);
+  try {
+    const [receipt, tx] = await Promise.all([
+      provider.getTransactionReceipt(cleanHash),
+      provider.getTransaction(cleanHash),
+    ]);
+    if (!receipt) {
+      throw new HttpError(
+        404,
+        isLocalDemo()
+          ? 'Transaction receipt not found in the active local Hardhat EVM session (it may belong to an earlier pre-restart EVM state).'
+          : 'Transaction receipt not found on the configured EVM network.'
+      );
+    }
+    return {
+      transactionHash: receipt.hash,
+      blockNumber: Number(receipt.blockNumber),
+      blockHash: receipt.blockHash,
+      from: receipt.from,
+      to: receipt.to,
+      contractAddress: receipt.contractAddress || env.contractAddress,
+      gasUsed: receipt.gasUsed ? receipt.gasUsed.toString() : null,
+      effectiveGasPrice: receipt.gasPrice ? receipt.gasPrice.toString() : null,
+      status: receipt.status,
+      statusLabel: receipt.status === 1 ? 'Confirmed (Success)' : 'Reverted',
+      logsCount: Array.isArray(receipt.logs) ? receipt.logs.length : 0,
+      nonce: tx ? Number(tx.nonce) : null,
+      chainId: env.polygonChainId,
+      network: getNetworkLabel(),
+      isLocalDemo: isLocalDemo(),
+      explorerUrl: explorerTxUrl(receipt.hash),
+    };
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw mapBlockchainError(err);
+  }
+}
+
+async function hasTransactionReceipt(txHash) {
+  if (!/^0x[a-fA-F0-9]{64}$/.test(String(txHash || '').trim())) return false;
+  try {
+    const provider = getProvider();
+    const receipt = await provider.getTransactionReceipt(String(txHash).trim());
+    return Boolean(receipt && receipt.status === 1);
+  } catch {
+    return false;
+  }
+}
+
 async function getBlockchainStatus() {
+  const localMode = isLocalDemo();
+  const localMeta = localMode ? getLocalBlockchainState() : null;
   const hasContractAddress = isValidAddress(env.contractAddress);
   const operatorAddress = getOperatorAddressSafe();
   const hasOperatorWallet = Boolean(operatorAddress);
   const configured = Boolean(hasContractAddress && hasOperatorWallet);
 
   const base = {
-    network: 'Polygon Amoy',
+    mode: localMode ? 'local' : 'amoy',
+    isLocalDemo: localMode,
+    demoBadge: localMode ? 'LOCAL BLOCKCHAIN DEMO' : null,
+    network: getNetworkLabel(),
     chainId: env.polygonChainId,
     contractAddress: env.contractAddress || null,
     contractAddressValid: hasContractAddress,
+    deployerAddress: localMeta?.deployerAddress || null,
     operatorAddress,
     hasOperatorWallet,
     configured,
@@ -195,8 +305,13 @@ async function getBlockchainStatus() {
     operatorAuthorized: null,
     latestBlock: null,
     onChainRecordCount: null,
-    explorer: EXPLORER_BASE,
+    deployTxHash: localMeta?.deployTxHash || null,
+    authorizeTxHash: localMeta?.authorizeTxHash || null,
+    explorer: localMode ? null : EXPLORER_BASE,
     contractExplorerUrl: hasContractAddress ? explorerAddressUrl(env.contractAddress) : null,
+    persistenceSummary: localMode
+      ? 'Application records persist in Cloud SQL (PostgreSQL); smart contract transactions execute on the local Hardhat EVM (Chain ID 31337).'
+      : 'Application records persist in Cloud SQL (PostgreSQL); smart contract transactions target Polygon Amoy (Chain ID 80002).',
     statusMessage: '',
     connectionError: null,
   };
@@ -211,17 +326,24 @@ async function getBlockchainStatus() {
   try {
     const provider = createProvider();
     const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('RPC_TIMEOUT')), 5000));
-    const [blockNumber, code] = await Promise.race([
-      Promise.all([provider.getBlockNumber(), provider.getCode(env.contractAddress)]),
+    const [rawChainId, blockNumber, code] = await Promise.race([
+      Promise.all([provider.send('eth_chainId', []), provider.getBlockNumber(), provider.getCode(env.contractAddress)]),
       timeout,
     ]);
+    const rpcChainId = Number(rawChainId);
+    if (rpcChainId === 137 || rpcChainId !== Number(env.polygonChainId)) {
+      throw new HttpError(
+        503,
+        `RPC network mismatch: node reports chain ID ${rpcChainId}, expected ${env.polygonChainId} (${getNetworkLabel()}).`
+      );
+    }
 
     base.rpcConnected = true;
     base.latestBlock = Number(blockNumber);
     base.contractDeployed = Boolean(code && code !== '0x');
 
     if (!base.contractDeployed) {
-      base.statusMessage = `Connected to Polygon Amoy (block #${blockNumber}), but no contract bytecode exists at ${env.contractAddress}.`;
+      base.statusMessage = `Connected to ${getNetworkLabel()} (block #${blockNumber}), but no contract bytecode exists at ${env.contractAddress}.`;
       return base;
     }
 
@@ -239,13 +361,16 @@ async function getBlockchainStatus() {
       );
       if (!base.operatorAuthorized) {
         base.statusMessage =
-          'Contract deployed, but the backend operator wallet is not authorized. Run authorize-operator.js.';
+          'Contract deployed, but the backend operator wallet is not authorized.';
+      } else if (localMode) {
+        base.statusMessage =
+          'LOCAL BLOCKCHAIN DEMO · Hardhat Local EVM (Chain ID 31337) connected · Local contract deployed & dummy operator authorized.';
       } else {
         base.statusMessage = 'Connected to Polygon Amoy · Contract deployed and backend operator authorized.';
       }
     } else {
       base.statusMessage =
-        'Contract deployed (read-only verification active). Set BLOCKCHAIN_PRIVATE_KEY to enable writes.';
+        'Contract deployed (read-only verification active). Configure operator signing key to enable writes.';
     }
     return base;
   } catch (err) {
@@ -268,7 +393,7 @@ async function anchorDocument(hash, entityType, entityId) {
     if (!isOp && ownerAddr.toLowerCase() !== wallet.address.toLowerCase()) {
       throw new HttpError(
         403,
-        `Operator wallet ${wallet.address} is not authorized on AgriSettleXRegistry. Run authorize-operator.js.`
+        `Operator wallet ${wallet.address} is not authorized on AgriSettleXRegistry.`
       );
     }
     if (alreadyExists) {
@@ -304,7 +429,7 @@ async function recordWorkflowEvent(eventHash, entityType, entityId, eventType) {
     if (!isOp && ownerAddr.toLowerCase() !== wallet.address.toLowerCase()) {
       throw new HttpError(
         403,
-        `Operator wallet ${wallet.address} is not authorized on AgriSettleXRegistry. Run authorize-operator.js.`
+        `Operator wallet ${wallet.address} is not authorized on AgriSettleXRegistry.`
       );
     }
     if (alreadyExists) {
@@ -331,9 +456,13 @@ async function verifyWorkflowEvent(eventHash) {
 module.exports = {
   ABI,
   EXPLORER_BASE,
+  isLocalDemo,
+  getNetworkLabel,
   explorerTxUrl,
   explorerAddressUrl,
   getBlockchainStatus,
+  getTransactionReceipt,
+  hasTransactionReceipt,
   anchorDocument,
   verifyDocument,
   recordWorkflowEvent,

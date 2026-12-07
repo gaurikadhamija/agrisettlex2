@@ -7,7 +7,15 @@ const { hashWorkflowEvent } = require('./hash.service');
 
 const HASH = /^0x[a-fA-F0-9]{64}$/;
 
-async function logAuditEvent({ actorUserId, entityType, entityId, eventType, txHash = null, networkName = 'Polygon Amoy', status = 'failed' }) {
+async function logAuditEvent({
+  actorUserId,
+  entityType,
+  entityId,
+  eventType,
+  txHash = null,
+  networkName = blockchain.getNetworkLabel(),
+  status = 'failed',
+}) {
   try {
     const digits = String(entityId).replace(/\D/g, '');
     const numericEntityId = digits ? Number(digits.slice(-9)) || 0 : 0;

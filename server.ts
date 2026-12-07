@@ -7,9 +7,16 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const require = createRequire(import.meta.url);
 
+const env = require('./server/src/config/env.js');
+const db = require('./server/src/config/db.js');
+const { ensureLocalBlockchainStarted, stopLocalBlockchain } = require('./server/src/services/local-blockchain.service.js');
 const apiApp = require('./server/src/app.js');
 
 async function startServer() {
+  if (env.blockchainMode === 'local') {
+    await ensureLocalBlockchainStarted({ db });
+  }
+
   const app = express();
   const port = Number(process.env.PORT || 3000);
 
@@ -31,9 +38,16 @@ async function startServer() {
     });
   }
 
-  app.listen(port, '0.0.0.0', () => {
+  const server = app.listen(port, '0.0.0.0', () => {
     console.log(`AgriSettleX server listening on http://0.0.0.0:${port}`);
   });
+
+  const shutdown = async () => {
+    await stopLocalBlockchain().catch(() => {});
+    server.close(() => process.exit(0));
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
 }
 
 startServer().catch((err) => {

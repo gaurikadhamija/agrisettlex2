@@ -13,6 +13,13 @@ if (!hasConfiguredJwt && process.env.NODE_ENV === 'production') {
   console.warn('[AgriSettleX] Warning: JWT_SECRET is not set; using ephemeral per-boot secret.');
 }
 
+const hasLiveAmoySecrets = Boolean(
+  process.env.BLOCKCHAIN_PRIVATE_KEY &&
+  process.env.AGRISETTLEX_CONTRACT_ADDRESS
+);
+const rawMode = String(process.env.BLOCKCHAIN_MODE || (hasLiveAmoySecrets ? 'amoy' : 'local')).trim().toLowerCase();
+const blockchainMode = rawMode === 'amoy' ? 'amoy' : 'local';
+
 module.exports = {
   nodeEnv: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT || 3000),
@@ -30,8 +37,15 @@ module.exports = {
   bcryptRounds: Number(process.env.BCRYPT_ROUNDS || 12),
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB || 10),
   uploadDir: path.resolve(__dirname, '../../', process.env.UPLOAD_DIR || './storage/private'),
-  polygonRpcUrl: process.env.POLYGON_AMOY_RPC_URL || 'https://rpc-amoy.polygon.technology',
-  polygonChainId: Number(process.env.POLYGON_AMOY_CHAIN_ID || 80002),
-  blockchainPrivateKey: process.env.BLOCKCHAIN_PRIVATE_KEY || '',
-  contractAddress: process.env.AGRISETTLEX_CONTRACT_ADDRESS || '',
+  blockchainMode,
+  polygonRpcUrl:
+    blockchainMode === 'local'
+      ? process.env.LOCAL_RPC_URL || 'http://127.0.0.1:8545'
+      : process.env.POLYGON_AMOY_RPC_URL || 'https://rpc-amoy.polygon.technology',
+  polygonChainId:
+    blockchainMode === 'local'
+      ? Number(process.env.LOCAL_CHAIN_ID || 31337)
+      : Number(process.env.POLYGON_AMOY_CHAIN_ID || 80002),
+  blockchainPrivateKey: blockchainMode === 'local' ? '' : process.env.BLOCKCHAIN_PRIVATE_KEY || '',
+  contractAddress: blockchainMode === 'local' ? '' : process.env.AGRISETTLEX_CONTRACT_ADDRESS || '',
 };

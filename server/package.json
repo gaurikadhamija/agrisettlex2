@@ -12,6 +12,7 @@
     "db:seed": "node scripts/seed-demo.js",
     "test": "node --test",
     "chain:compile": "hardhat compile",
+    "chain:preflight": "node scripts/check-blockchain-env.js",
     "chain:deploy": "hardhat run scripts/deploy-contract.js --network polygonAmoy",
     "chain:authorize-operator": "hardhat run scripts/authorize-operator.js --network polygonAmoy",
     "db:blockchain-migrate": "node scripts/migrate-blockchain.js"

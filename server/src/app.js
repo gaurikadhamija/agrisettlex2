@@ -50,7 +50,19 @@ app.use(require('./middleware/audit-trail'));
 
 app.get('/health', async (_req, res) => {
   try {
-    res.json({ status: 'ok', service: 'AgriSettleX API', database: await db.health(), environment: env.nodeEnv });
+    const isLocal = env.blockchainMode === 'local' || Number(env.polygonChainId) === 31337;
+    res.json({
+      status: 'ok',
+      service: 'AgriSettleX API',
+      database: await db.health(),
+      blockchain: {
+        mode: isLocal ? 'local' : 'amoy',
+        isLocalDemo: isLocal,
+        network: isLocal ? 'Hardhat Local EVM' : 'Polygon Amoy',
+        chainId: env.polygonChainId,
+      },
+      environment: env.nodeEnv,
+    });
   } catch (e) {
     res.status(503).json({ status: 'degraded', database: { connected: false }, message: e.message || 'Check database configuration.' });
   }
@@ -291,6 +303,10 @@ app.get(
       }
     }
     const duplicateDetected = matches.length > 0 || verifiedOnChain;
+    const netLabel =
+      env.blockchainMode === 'local' || Number(env.polygonChainId) === 31337
+        ? 'local Hardhat EVM (LOCAL BLOCKCHAIN DEMO)'
+        : 'Polygon Amoy';
     res.json({
       query,
       isHashQuery: isHash,
@@ -299,7 +315,7 @@ app.get(
       verifiedOnChain,
       blockchainError,
       summary: duplicateDetected
-        ? `Matched ${matches.length} registry record(s)${verifiedOnChain ? ' and confirmed existing SHA-256 fingerprint on Polygon Amoy' : ''}.`
+        ? `Matched ${matches.length} registry record(s)${verifiedOnChain ? ` and confirmed existing SHA-256 fingerprint on ${netLabel}` : ''}.`
         : 'No matching invoice number or document fingerprint found in database or smart contract.',
     });
   })
