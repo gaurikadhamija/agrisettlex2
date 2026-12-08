@@ -72,43 +72,6 @@
     return `<button type="button" class="ws-copy-btn" data-copy-text="${escapeHtml(value)}" title="Copy full value">${escapeHtml(label)}</button>`;
   }
 
-  function isLocalChainMode(chainIdOverride = null) {
-    if (Number(chainIdOverride) === 31337) return true;
-    if (state.blockchainStatus && typeof state.blockchainStatus.isLocalDemo === 'boolean') {
-      return state.blockchainStatus.isLocalDemo;
-    }
-    return true;
-  }
-
-  function shortChainLabel() {
-    return isLocalChainMode() ? 'LOCAL BLOCKCHAIN DEMO' : 'Polygon Amoy';
-  }
-
-  function activeChainLabel() {
-    const cid = state.blockchainStatus?.chainId || (isLocalChainMode() ? 31337 : 80002);
-    return isLocalChainMode()
-      ? `LOCAL BLOCKCHAIN DEMO · Hardhat Local EVM (Chain ID ${cid})`
-      : `Polygon Amoy Testnet · Chain ID ${cid}`;
-  }
-
-  function explorerTxLink(txHash, explorerBase = null, chainIdOverride = null) {
-    if (!txHash || !/^0x[0-9a-fA-F]{64}$/.test(String(txHash).trim())) return '';
-    if (isLocalChainMode(chainIdOverride) || !explorerBase) {
-      return `<button type="button" class="ws-copy-btn" data-view-receipt="${escapeHtml(txHash)}" title="Inspect live EVM transaction receipt">Receipt</button>`;
-    }
-    const url = `${explorerBase.replace(/\/$/, '')}/tx/${encodeURIComponent(txHash)}`;
-    return `<a class="ws-explorer-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">PolygonScan &nearr;</a>`;
-  }
-
-  function explorerAddressLink(address, explorerBase = null) {
-    if (!address || !/^0x[0-9a-fA-F]{40}$/.test(String(address).trim())) return '';
-    if (isLocalChainMode() || !explorerBase) {
-      return `<span class="ws-mono-chip">Local Hardhat EVM</span>`;
-    }
-    const url = `${explorerBase.replace(/\/$/, '')}/address/${encodeURIComponent(address)}`;
-    return `<a class="ws-explorer-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">Contract &nearr;</a>`;
-  }
-
   async function computeFileSha256(file) {
     if (!file || !window.crypto || !window.crypto.subtle) {
       throw new Error('Browser SHA-256 cryptography is unavailable.');
@@ -194,6 +157,43 @@
     let verifyDocResult = null;
     let verifyEventResult = null;
     let toastTimer = null;
+
+    function isLocalChainMode(chainIdOverride = null) {
+      if (Number(chainIdOverride) === 31337) return true;
+      if (state.blockchainStatus && typeof state.blockchainStatus.isLocalDemo === 'boolean') {
+        return state.blockchainStatus.isLocalDemo;
+      }
+      return true;
+    }
+
+    function shortChainLabel() {
+      return isLocalChainMode() ? 'LOCAL BLOCKCHAIN DEMO' : 'Polygon Amoy';
+    }
+
+    function activeChainLabel() {
+      const cid = state.blockchainStatus?.chainId || (isLocalChainMode() ? 31337 : 80002);
+      return isLocalChainMode()
+        ? `LOCAL BLOCKCHAIN DEMO · Hardhat Local EVM (Chain ID ${cid})`
+        : `Polygon Amoy Testnet · Chain ID ${cid}`;
+    }
+
+    function explorerTxLink(txHash, explorerBase = null, chainIdOverride = null) {
+      if (!txHash || !/^0x[0-9a-fA-F]{64}$/.test(String(txHash).trim())) return '';
+      if (isLocalChainMode(chainIdOverride) || !explorerBase) {
+        return `<button type="button" class="ws-copy-btn" data-view-receipt="${escapeHtml(txHash)}" title="Inspect live EVM transaction receipt">Receipt</button>`;
+      }
+      const url = `${explorerBase.replace(/\/$/, '')}/tx/${encodeURIComponent(txHash)}`;
+      return `<a class="ws-explorer-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">PolygonScan &nearr;</a>`;
+    }
+
+    function explorerAddressLink(address, explorerBase = null) {
+      if (!address || !/^0x[0-9a-fA-F]{40}$/.test(String(address).trim())) return '';
+      if (isLocalChainMode() || !explorerBase) {
+        return `<span class="ws-mono-chip">Local Hardhat EVM</span>`;
+      }
+      const url = `${explorerBase.replace(/\/$/, '')}/address/${encodeURIComponent(address)}`;
+      return `<a class="ws-explorer-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">Contract &nearr;</a>`;
+    }
 
     const elements = {
       sidebarNav: document.getElementById('ws-sidebar-nav'),
